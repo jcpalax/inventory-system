@@ -3,7 +3,7 @@
 @section('body-class', 'auth')
 @section('content')
 <div class="authbox">
-    <img src="{{ asset('images/dole-logo.png') }}" alt="Department of Labor and Employment" class="logo">
+    <img src="{{ asset('images/dole_bwc-logo.png') }}" alt="Department of Labor and Employment" class="logo">
     <h1>BWC ICT Inventory</h1>
     <p>Sign in to continue</p>
     @if ($errors->any())

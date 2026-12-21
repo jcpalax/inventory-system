@@ -43,7 +43,7 @@
                                 data-assigned-to="{{ $item->current_user }}"
                                 @selected((string) old('equipment_id', $record->equipment_id ?? null) === (string) $item->id)
                             >
-                                Property No.: {{ $item->property_number ?: '—' }} · PAR No. / ICS No.: {{ $item->property_no }} — {{ $item->equipment_name }}{{ $item->brand ? ' · '.$item->brand : '' }}{{ $item->model ? ' '.$item->model : '' }}
+                                OS Property No.: {{ $item->property_number ?: '—' }} · PAR No. / ICS No.: {{ $item->property_no }} — {{ $item->equipment_name }}{{ $item->brand ? ' · '.$item->brand : '' }}{{ $item->model ? ' '.$item->model : '' }}
                             </option>
                         @endforeach
                     </select>
@@ -57,7 +57,7 @@
                     <div><span>Equipment Type</span><strong>{{ $definition['label'] }}</strong></div>
                     <div><span>Brand / Model</span><strong data-equipment-field="brandModel"></strong></div>
                     <div><span>Serial No.</span><strong data-equipment-field="serial"></strong></div>
-                    <div><span>Property No.</span><strong data-equipment-field="propertyNumber"></strong></div>
+                    <div><span>OS Property No.</span><strong data-equipment-field="propertyNumber"></strong></div>
                     <div><span>PAR No. / ICS No.</span><strong data-equipment-field="parIcsNumber"></strong></div>
                     <div><span>Date of Acquisition (yyyy/mm/dd)</span><strong data-equipment-field="dateAcquired"></strong></div>
                 </div>
@@ -104,6 +104,60 @@
             @endforeach
 
             <fieldset class="pm-section">
+                <legend>Additional Checklist Items</legend>
+                <p>Add optional checklist items, then mark whether each item was performed and describe its condition.</p>
+                <div class="pm-task-list" data-custom-checklist-list>
+                    @php
+                        $customItems = old('custom_checklist_items');
+                        if (! is_array($customItems) && isset($record)) {
+                            $customItems = collect($record->checklist)
+                                ->filter(fn (array $item, string $key): bool => str_starts_with($key, 'custom_'))
+                                ->values()
+                                ->all();
+                        }
+                        $customItems = is_array($customItems) ? $customItems : [];
+                    @endphp
+                    @foreach ($customItems as $index => $customItem)
+                        <div class="pm-task" data-custom-checklist-item>
+                            <label>Checklist Item *
+                                <input name="custom_checklist_items[{{ $index }}][label]" value="{{ $customItem['label'] ?? '' }}" maxlength="150" required>
+                            </label>
+                            <label>Performed? *
+                                <select name="custom_checklist_items[{{ $index }}][performed]" required>
+                                    <option value="">Select</option>
+                                    <option value="yes" @selected(($customItem['performed'] ?? '') === 'yes')>Yes</option>
+                                    <option value="no" @selected(($customItem['performed'] ?? '') === 'no')>No</option>
+                                </select>
+                            </label>
+                            <label>Condition
+                                <input name="custom_checklist_items[{{ $index }}][condition]" value="{{ $customItem['condition'] ?? '' }}" maxlength="500" placeholder="Enter observed condition">
+                            </label>
+                            <button class="btn danger" type="button" data-remove-custom-checklist-item>Remove item</button>
+                        </div>
+                    @endforeach
+                </div>
+                <template data-custom-checklist-template>
+                    <div class="pm-task" data-custom-checklist-item>
+                        <label>Checklist Item *
+                            <input name="custom_checklist_items[__INDEX__][label]" maxlength="150" required>
+                        </label>
+                        <label>Performed? *
+                            <select name="custom_checklist_items[__INDEX__][performed]" required>
+                                <option value="">Select</option>
+                                <option value="yes">Yes</option>
+                                <option value="no">No</option>
+                            </select>
+                        </label>
+                        <label>Condition
+                            <input name="custom_checklist_items[__INDEX__][condition]" maxlength="500" placeholder="Enter observed condition">
+                        </label>
+                        <button class="btn danger" type="button" data-remove-custom-checklist-item>Remove item</button>
+                    </div>
+                </template>
+                <button class="btn" type="button" data-add-custom-checklist-item>＋ Add checklist item</button>
+            </fieldset>
+
+            <fieldset class="pm-section">
                 <legend>Warranty</legend>
                 <div class="pm-form-grid">
                     <label>Is the equipment under warranty? *
@@ -147,5 +201,4 @@
         </form>
     @endif
 </section>
-<script src="{{ asset('js/preventive-maintenance-form.js') }}" defer></script>
 @endsection

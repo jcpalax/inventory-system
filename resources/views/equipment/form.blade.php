@@ -1,24 +1,164 @@
 @extends('layouts.app')
-@section('title', $equipment->exists ? 'Edit Equipment' : 'Add Equipment')
+@section('title', $equipment->exists ? 'Edit Equipment' : 'Add Asset')
 @section('content')
-<h1>{{ $equipment->exists ? 'Edit Equipment' : 'Add Equipment' }}</h1>
+<h1>{{ $equipment->exists ? 'Edit Equipment' : 'Add Asset' }}</h1>
 <section class="panel">
     <form class="grid" method="POST" action="{{ $equipment->exists ? route('equipment.update', $equipment) : route('equipment.store') }}">
         @csrf
         @if ($equipment->exists) @method('PUT') @endif
-        @foreach (['property_no'=>'PAR No. / ICS No.','property_number'=>'Property No.','equipment_name'=>'Equipment','brand'=>'Brand','model'=>'Model','serial_no'=>'Serial No.','assigned_to'=>'Accountable Personnel (MR)','division'=>'Division','current_user'=>'Currently Used By','office'=>'Designated Area / Location'] as $field=>$label)
-            <label>{{ $label }}@if($field === 'property_no') (optional)@elseif($field === 'equipment_name') * @endif
-                <input
-                    name="{{ $field }}"
-                    value="{{ old($field, $equipment->{$field}) }}"
-                    data-uppercase
-                    @if($field === 'equipment_name') list="equipment-name-options" placeholder="Select or enter an equipment name" required @endif
-                >
-                @if($field === 'equipment_name')
-                    <small>Select an existing equipment name or type a new one.</small>
-                @endif
-            </label>
+        @foreach (['property_no'=>'PAR No. / ICS No.','property_number'=>'OS Property No.','equipment_name'=>'Equipment','brand'=>'Brand','model'=>'Model','serial_no'=>'Serial No.','assigned_to'=>'Accountable Personnel (MR)','division'=>'Division','current_user'=>'Currently Used By','office'=>'Designated Area / Location'] as $field=>$label)
+            @if ($equipment->exists || ! in_array($field, ['property_number', 'equipment_name', 'brand', 'model', 'serial_no'], true))
+                <label>{{ $label }}@if(in_array($field, ['property_no', 'property_number'], true)) (optional)@elseif($field === 'equipment_name') * @endif
+                    <input
+                        name="{{ $field }}"
+                        value="{{ old($field, $equipment->{$field}) }}"
+                        data-uppercase
+                        @if($field === 'equipment_name') data-equipment-name list="equipment-name-options" placeholder="Select or enter an equipment name" required @endif
+                    >
+                    @if($field === 'equipment_name')
+                        <small>Select an existing equipment name or type a new one.</small>
+                    @endif
+                </label>
+            @endif
         @endforeach
+        @unless ($equipment->exists)
+            @php
+                $propertyNumberMode = old('property_number_mode', 'same');
+                if (! in_array($propertyNumberMode, ['same', 'different'], true)) {
+                    $propertyNumberMode = 'same';
+                }
+                $equipmentItems = old('items', [[
+                    'equipment_name' => '',
+                    'property_number' => '',
+                    'brand' => '',
+                    'model' => '',
+                    'serial_no' => '',
+                ]]);
+                if (is_array($equipmentItems)) {
+                    $equipmentItems = array_values(array_filter($equipmentItems, 'is_array'));
+                }
+                if (! is_array($equipmentItems) || $equipmentItems === []) {
+                    $equipmentItems = [[
+                        'equipment_name' => '',
+                        'property_number' => '',
+                        'brand' => '',
+                        'model' => '',
+                        'serial_no' => '',
+                    ]];
+                }
+            @endphp
+            <h2 class="wide form-section-title">Equipment Items</h2>
+            <fieldset class="wide property-number-choice">
+                <legend>Do these equipment items share the same OS Property No.?</legend>
+                <div class="property-number-choice-options">
+                    <label>
+                        <input type="radio" name="property_number_mode" value="same" @checked($propertyNumberMode === 'same')>
+                        Yes, use the same OS Property No.
+                    </label>
+                    <label>
+                        <input type="radio" name="property_number_mode" value="different" @checked($propertyNumberMode === 'different')>
+                        No, use a different OS Property No. for each item
+                    </label>
+                </div>
+            </fieldset>
+            <label id="shared-property-number-field" class="wide" @if($propertyNumberMode !== 'same') hidden @endif>
+                Shared OS Property No. (optional)
+                <input
+                    name="shared_property_number"
+                    value="{{ old('shared_property_number') }}"
+                    data-uppercase
+                    @if($propertyNumberMode !== 'same') disabled @endif
+                >
+            </label>
+            <p id="individual-property-number-help" class="wide" @if($propertyNumberMode !== 'different') hidden @endif>
+                Enter a separate OS Property No. for each equipment item below.
+            </p>
+            <div class="wide equipment-item-list" data-equipment-items>
+                @foreach ($equipmentItems as $index => $item)
+                    <fieldset class="equipment-item-row" data-equipment-item>
+                        <legend>Equipment item <span data-item-number>{{ $loop->iteration }}</span></legend>
+                        <div class="grid equipment-item-fields">
+                            <label>
+                                Equipment *
+                                <input
+                                    name="items[{{ $index }}][equipment_name]"
+                                    value="{{ $item['equipment_name'] ?? '' }}"
+                                    data-uppercase
+                                    data-equipment-name
+                                    list="equipment-name-options"
+                                    placeholder="Select or enter an equipment name"
+                                    required
+                                >
+                                <small>Select an existing equipment name or type a new one.</small>
+                            </label>
+                            <label data-item-property-number @if($propertyNumberMode !== 'different') hidden @endif>
+                                OS Property No. (optional)
+                                <input
+                                    name="items[{{ $index }}][property_number]"
+                                    value="{{ $item['property_number'] ?? '' }}"
+                                    data-uppercase
+                                    @if($propertyNumberMode !== 'different') disabled @endif
+                                >
+                            </label>
+                            <label>
+                                Serial No.
+                                <input name="items[{{ $index }}][serial_no]" value="{{ $item['serial_no'] ?? '' }}" data-uppercase>
+                            </label>
+                            <label>
+                                Brand
+                                <input name="items[{{ $index }}][brand]" value="{{ $item['brand'] ?? '' }}" data-uppercase>
+                            </label>
+                            <label>
+                                Model
+                                <input name="items[{{ $index }}][model]" value="{{ $item['model'] ?? '' }}" data-uppercase>
+                            </label>
+                        </div>
+                        <div class="equipment-item-actions">
+                            <button class="btn" type="button" data-remove-equipment-item @disabled(count($equipmentItems) === 1)>Remove item</button>
+                        </div>
+                    </fieldset>
+                @endforeach
+            </div>
+            <button class="btn wide" type="button" data-add-equipment-item>＋ Add another equipment item</button>
+            <template id="equipment-item-template">
+                <fieldset class="equipment-item-row" data-equipment-item>
+                    <legend>Equipment item <span data-item-number></span></legend>
+                    <div class="grid equipment-item-fields">
+                        <label>
+                            Equipment *
+                            <input
+                                name="items[__INDEX__][equipment_name]"
+                                data-uppercase
+                                data-equipment-name
+                                list="equipment-name-options"
+                                placeholder="Select or enter an equipment name"
+                                required
+                            >
+                            <small>Select an existing equipment name or type a new one.</small>
+                        </label>
+                        <label data-item-property-number hidden>
+                            OS Property No. (optional)
+                            <input name="items[__INDEX__][property_number]" data-uppercase disabled>
+                        </label>
+                        <label>
+                            Serial No.
+                            <input name="items[__INDEX__][serial_no]" data-uppercase>
+                        </label>
+                        <label>
+                            Brand
+                            <input name="items[__INDEX__][brand]" data-uppercase>
+                        </label>
+                        <label>
+                            Model
+                            <input name="items[__INDEX__][model]" data-uppercase>
+                        </label>
+                    </div>
+                    <div class="equipment-item-actions">
+                        <button class="btn" type="button" data-remove-equipment-item>Remove item</button>
+                    </div>
+                </fieldset>
+            </template>
+        @endunless
         <datalist id="equipment-name-options">
             @foreach ($equipmentTypes as $equipmentType)
                 <option value="{{ $equipmentType }}"></option>
@@ -94,5 +234,4 @@
         <div class="wide"><a class="btn" href="{{ route('equipment.index') }}">Cancel</a><button class="btn primary" type="submit">{{ $equipment->exists ? 'Update' : 'Save Equipment' }}</button></div>
     </form>
 </section>
-<script src="{{ asset('js/equipment-form.js') }}" defer></script>
 @endsection

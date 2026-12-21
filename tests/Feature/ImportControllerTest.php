@@ -26,7 +26,7 @@ class ImportControllerTest extends TestCase
         $response->assertSeeText('Anyone with the link');
         $response->assertSeeText('open the inventory tab and include its tab ID (gid) in the link.');
         $response->assertSeeText('PAR No. / ICS No. (optional)');
-        $response->assertSeeText('Property No. (optional)');
+        $response->assertSeeText('OS Property No. (optional)');
     }
 
     public function test_imports_csv_from_public_and_published_google_sheets_links(): void
@@ -88,7 +88,7 @@ class ImportControllerTest extends TestCase
         Http::fake([
             'docs.google.com/spreadsheets/d/recommended-headings/export*' => Http::response(
                 implode("\n", [
-                    'PAR No. / ICS No.,Property No.,Equipment,Category,Brand,Model,Serial No.,Ink Cartridge No.,Accountable Person,Division,Current User,Designated Area / Location,Status,Date Acquired,Remarks',
+                    'PAR No. / ICS No.,OS Property No.,Equipment,Category,Brand,Model,Serial No.,Ink Cartridge No.,Accountable Person,Division,Current User,Designated Area / Location,Status,Date Acquired,Remarks',
                     'PAR-SHEET-001,PROP-SHEET-001,Laptop,Computer Equipment,Dell,Latitude 7440,SERIAL-001,TONER-001,Alex Morgan,Finance,Jordan Lee,Finance Room,Working,2025-01-15,Quarterly review',
                 ]),
                 200,
@@ -151,6 +151,63 @@ class ImportControllerTest extends TestCase
         $notification = $user->notifications()->firstOrFail();
         $this->assertSame('Inventory import completed', $notification->data['title']);
         $this->assertStringContainsString('1 added, 0 updated, 0 skipped.', $notification->data['message']);
+    }
+
+    public function test_imports_and_matches_multiple_equipment_records_with_one_par_ics_number(): void
+    {
+        $user = User::factory()->create();
+        $csvHeaders = 'PAR No. / ICS No.,Equipment,Category,Serial No.,OS Property No.,Brand,Model';
+        $initialCsv = implode("\n", [
+            $csvHeaders,
+            'PAR-BATCH-001,Monitor,Peripheral Devices,MON-001,OS-MON-001,Dell,P2422H',
+            'PAR-BATCH-001,Keyboard,Peripheral Devices,KEY-001,OS-KEY-001,Logitech,K120',
+        ]);
+        $initialImport = UploadedFile::fake()->createWithContent('equipment.csv', $initialCsv);
+
+        $response = $this->actingAs($user)
+            ->from(route('import'))
+            ->followingRedirects()
+            ->post(route('import.store'), [
+                'import_file' => $initialImport,
+            ]);
+
+        $response->assertOk();
+        $response->assertSeeText('Import completed successfully.');
+        $this->assertSame(
+            2,
+            Equipment::query()->where('property_no', 'PAR-BATCH-001')->count()
+        );
+
+        $updatedCsv = implode("\n", [
+            $csvHeaders,
+            'PAR-BATCH-001,Monitor,Peripheral Devices,MON-001,OS-MON-001,Dell,P2422H Updated',
+            'PAR-BATCH-001,Keyboard,Peripheral Devices,KEY-001,OS-KEY-001,Logitech,K120 Updated',
+        ]);
+        $updatedImport = UploadedFile::fake()->createWithContent('equipment.csv', $updatedCsv);
+        $updateResponse = $this->from(route('import'))
+            ->followingRedirects()
+            ->post(route('import.store'), [
+                'import_file' => $updatedImport,
+                'update_existing' => '1',
+            ]);
+
+        $updateResponse->assertOk();
+        $this->assertSame(
+            ['P2422H Updated', 'K120 Updated'],
+            Equipment::query()
+                ->where('property_no', 'PAR-BATCH-001')
+                ->orderBy('id')
+                ->pluck('model')
+                ->all()
+        );
+        $this->assertSame(
+            ['OS-MON-001', 'OS-KEY-001'],
+            Equipment::query()
+                ->where('property_no', 'PAR-BATCH-001')
+                ->orderBy('id')
+                ->pluck('property_number')
+                ->all()
+        );
     }
 
     public function test_imports_google_sheet_without_explicit_tab_id(): void

@@ -1,10 +1,11 @@
-document.addEventListener('DOMContentLoaded', function () {
-    const equipmentSelect = document.querySelector('[name="equipment_id"]');
-    const equipmentPreview = document.querySelector('[data-equipment-preview]');
+function initializePreventiveMaintenanceForm(root = document) {
+    const equipmentSelect = root.querySelector('[name="equipment_id"]');
+    const equipmentPreview = root.querySelector('[data-equipment-preview]');
+    const customList = root.querySelector('[data-custom-checklist-list]');
+    const customTemplate = root.querySelector('[data-custom-checklist-template]');
+    const addCustomButton = root.querySelector('[data-add-custom-checklist-item]');
 
-    if (!equipmentSelect || !equipmentPreview) {
-        return;
-    }
+    if (equipmentSelect && equipmentPreview) {
 
     const fields = {
         division: equipmentPreview.querySelector('[data-equipment-field="division"]'),
@@ -37,6 +38,41 @@ document.addEventListener('DOMContentLoaded', function () {
         equipmentPreview.hidden = false;
     }
 
-    equipmentSelect.addEventListener('change', updateEquipmentPreview);
-    updateEquipmentPreview();
+        equipmentSelect.addEventListener('change', updateEquipmentPreview);
+        updateEquipmentPreview();
+    }
+
+    if (!customList || !customTemplate || !addCustomButton) {
+        return;
+    }
+
+    function updateCustomIndexes() {
+        const rows = customList.querySelectorAll('[data-custom-checklist-item]');
+        rows.forEach(function (row, index) {
+            row.querySelectorAll('[name]').forEach(function (field) {
+                field.name = field.name
+                    .replace(/custom_checklist_items\[[^\]]+\]/, `custom_checklist_items[${index}]`);
+            });
+        });
+    }
+
+    customList.addEventListener('click', function (event) {
+        const removeButton = event.target.closest('[data-remove-custom-checklist-item]');
+        if (!removeButton) {
+            return;
+        }
+        removeButton.closest('[data-custom-checklist-item]').remove();
+        updateCustomIndexes();
+    });
+
+    addCustomButton.addEventListener('click', function () {
+        customList.insertAdjacentHTML('beforeend', customTemplate.innerHTML);
+        updateCustomIndexes();
+    });
+}
+
+window.initializePreventiveMaintenanceForm = initializePreventiveMaintenanceForm;
+
+document.addEventListener('DOMContentLoaded', function () {
+    initializePreventiveMaintenanceForm();
 });

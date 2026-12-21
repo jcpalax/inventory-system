@@ -6,6 +6,7 @@ use App\Models\Equipment;
 use App\Models\PreventiveMaintenanceRecord;
 use App\Services\SystemActivityNotifier;
 use Illuminate\Contracts\View\View;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
@@ -39,10 +40,15 @@ class PreventiveMaintenanceController extends Controller
         ]);
     }
 
-    public function store(Request $request, string $type): RedirectResponse
+    public function store(Request $request, string $type): RedirectResponse|JsonResponse
     {
         $definition = $this->typeDefinition($type);
         $validated = $request->validate($this->validationRules($definition));
+        $validated['checklist'] = $this->mergeCustomChecklistItems(
+            $validated['checklist'],
+            $request->input('custom_checklist_items', [])
+        );
+        unset($validated['custom_checklist_items']);
 
         if (! $validated['is_under_warranty']) {
             $validated['warranty_expiry'] = null;
@@ -58,13 +64,24 @@ class PreventiveMaintenanceController extends Controller
 
         $this->activityNotifier->notifyAll(
             'Preventive maintenance saved',
-            "{$definition['label']} checklist for {$equipment->equipment_name} (Property No.: {$propertyNumber}; PAR No. / ICS No.: {$equipment->property_no}) was saved by {$request->user()->full_name}.",
+            "{$definition['label']} checklist for {$equipment->equipment_name} (OS Property No.: {$propertyNumber}; PAR No. / ICS No.: {$equipment->property_no}) was saved by {$request->user()->full_name}.",
             route('preventive-maintenance.show', [$type, $record], false),
         );
 
+        $message = 'Preventive maintenance checklist saved.';
+        if ($request->expectsJson()) {
+            $request->session()->flash('success', $message);
+
+            return response()->json([
+                'success' => true,
+                'message' => $message,
+                'redirect' => route('preventive-maintenance.index', $type),
+            ]);
+        }
+
         return redirect()
             ->route('preventive-maintenance.show', [$type, $record])
-            ->with('success', 'Preventive maintenance checklist saved.');
+            ->with('success', $message);
     }
 
     public function edit(string $type, PreventiveMaintenanceRecord $record): View
@@ -80,11 +97,16 @@ class PreventiveMaintenanceController extends Controller
         ]);
     }
 
-    public function update(Request $request, string $type, PreventiveMaintenanceRecord $record): RedirectResponse
+    public function update(Request $request, string $type, PreventiveMaintenanceRecord $record): RedirectResponse|JsonResponse
     {
         abort_unless($record->equipment_type === $type, 404);
         $definition = $this->typeDefinition($type);
         $validated = $request->validate($this->validationRules($definition));
+        $validated['checklist'] = $this->mergeCustomChecklistItems(
+            $validated['checklist'],
+            $request->input('custom_checklist_items', [])
+        );
+        unset($validated['custom_checklist_items']);
 
         if (! $validated['is_under_warranty']) {
             $validated['warranty_expiry'] = null;
@@ -100,13 +122,24 @@ class PreventiveMaintenanceController extends Controller
 
         $this->activityNotifier->notifyAll(
             'Preventive maintenance updated',
-            "{$definition['label']} checklist for {$equipment->equipment_name} (Property No.: {$propertyNumber}; PAR No. / ICS No.: {$equipment->property_no}) was updated by {$request->user()->full_name}.",
+            "{$definition['label']} checklist for {$equipment->equipment_name} (OS Property No.: {$propertyNumber}; PAR No. / ICS No.: {$equipment->property_no}) was updated by {$request->user()->full_name}.",
             route('preventive-maintenance.show', [$type, $record], false),
         );
 
+        $message = 'Preventive maintenance checklist updated.';
+        if ($request->expectsJson()) {
+            $request->session()->flash('success', $message);
+
+            return response()->json([
+                'success' => true,
+                'message' => $message,
+                'redirect' => route('preventive-maintenance.index', $type),
+            ]);
+        }
+
         return redirect()
             ->route('preventive-maintenance.show', [$type, $record])
-            ->with('success', 'Preventive maintenance checklist updated.');
+            ->with('success', $message);
     }
 
     public function destroy(Request $request, string $type, PreventiveMaintenanceRecord $record): RedirectResponse
@@ -120,7 +153,7 @@ class PreventiveMaintenanceController extends Controller
 
         $this->activityNotifier->notifyAll(
             'Preventive maintenance deleted',
-            "{$definition['label']} checklist for {$equipment->equipment_name} (Property No.: {$propertyNumber}; PAR No. / ICS No.: {$equipment->property_no}) was deleted by {$request->user()->full_name}.",
+            "{$definition['label']} checklist for {$equipment->equipment_name} (OS Property No.: {$propertyNumber}; PAR No. / ICS No.: {$equipment->property_no}) was deleted by {$request->user()->full_name}.",
             route('preventive-maintenance.index', $type, false),
         );
 
@@ -162,7 +195,8 @@ class PreventiveMaintenanceController extends Controller
             ->flatMap(fn (array $section): array => array_keys($section['items']))
             ->all();
         $rules = [
-            'checklist' => ['required', 'array:'.implode(',', $taskKeys)],
+            'checklist' => ['required', 'array'],
+            'custom_checklist_items' => ['nullable', 'array'],
             'equipment_id' => ['required', 'integer', 'exists:equipment,id'],
             'mr_to' => ['nullable', 'string', 'max:150'],
             'position' => ['nullable', 'string', 'max:150'],
@@ -178,7 +212,28 @@ class PreventiveMaintenanceController extends Controller
             $rules["checklist.{$taskKey}.performed"] = ['required', 'in:yes,no'];
             $rules["checklist.{$taskKey}.condition"] = ['nullable', 'string', 'max:500'];
         }
+        $rules['custom_checklist_items.*.label'] = ['required', 'string', 'max:150'];
+        $rules['custom_checklist_items.*.performed'] = ['required', 'in:yes,no'];
+        $rules['custom_checklist_items.*.condition'] = ['nullable', 'string', 'max:500'];
 
         return $rules;
+    }
+
+    /**
+     * @param  array<string, mixed>  $checklist
+     * @param  array<int, array<string, mixed>>  $customItems
+     * @return array<string, mixed>
+     */
+    private function mergeCustomChecklistItems(array $checklist, array $customItems): array
+    {
+        foreach (array_values($customItems) as $index => $item) {
+            $checklist['custom_'.($index + 1)] = [
+                'label' => trim((string) ($item['label'] ?? '')),
+                'performed' => (string) ($item['performed'] ?? ''),
+                'condition' => trim((string) ($item['condition'] ?? '')),
+            ];
+        }
+
+        return $checklist;
     }
 }

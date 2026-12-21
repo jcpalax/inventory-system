@@ -22,7 +22,7 @@
                 </div>
             </details>
             @unless ($isMaintenanceView)
-                <a class="btn primary" href="{{ route('equipment.create') }}">＋ Add Equipment</a>
+                <button type="button" class="btn primary" data-modal-url="{{ route('equipment.create') }}" data-modal-title="Add Asset">＋ Add Asset</button>
             @endunless
         </div>
     </div>
@@ -79,7 +79,7 @@
             @endforeach
             <div class="undo-update-message">
                 <strong>Latest edit can be undone</strong>
-                <span>Property No.: {{ $latestUpdate->equipment->property_number ?: '—' }} · PAR No. / ICS No.: {{ $latestUpdate->equipment->property_no }} — {{ $latestUpdate->equipment->equipment_name }}</span>
+                <span>OS Property No.: {{ $latestUpdate->equipment->property_number ?: '—' }} · PAR No. / ICS No.: {{ $latestUpdate->equipment->property_no }} — {{ $latestUpdate->equipment->equipment_name }}</span>
             </div>
             <button class="btn" type="submit">Undo latest update</button>
         </form>
@@ -89,7 +89,7 @@
             <table class="maintenance-table">
                 <thead>
                     <tr>
-                        <th>Property No.</th>
+                        <th>OS Property No.</th>
                         <th>PAR No. / ICS No.</th>
                         <th>Equipment</th>
                         <th>Category</th>
@@ -105,7 +105,7 @@
                 <tbody>
                     @forelse ($equipment as $item)
                         <tr>
-                            <td><span class="maintenance-cell-label">Property No.</span><b>{{ $item->property_number }}</b></td>
+                            <td><span class="maintenance-cell-label">OS Property No.</span><b>{{ $item->property_number }}</b></td>
                             <td><span class="maintenance-cell-label">PAR No. / ICS No.</span><b>{{ $item->property_no }}</b></td>
                             <td><span class="maintenance-cell-label">Equipment</span>{{ $item->equipment_name }}<small>{{ trim($item->brand.' '.$item->model) }}</small></td>
                             <td><span class="maintenance-cell-label">Category</span>{{ $item->category }}</td>
@@ -142,7 +142,7 @@
                         <span class="badge">{{ $item->status }}</span>
                     </header>
                     <div class="asset-card-identifiers">
-                        <div><small>Property No.</small><strong>{{ $item->property_number ?: '—' }}</strong></div>
+                        <div><small>OS Property No.</small><strong>{{ $item->property_number ?: '—' }}</strong></div>
                         <div><small>PAR No. / ICS No.</small><strong>{{ $item->property_no }}</strong></div>
                     </div>
                     <div class="asset-card-summary">

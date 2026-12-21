@@ -39,7 +39,7 @@
         <div><span>Equipment Type</span><strong>{{ $definition['label'] }}</strong></div>
         <div><span>Brand / Model</span><strong>{{ trim(($record->equipment->brand ?: '').' '.($record->equipment->model ?: '')) ?: '—' }}</strong></div>
         <div><span>Serial No.</span><strong>{{ $record->equipment->serial_no ?: '—' }}</strong></div>
-        <div><span>Property No.</span><strong>{{ $record->equipment->property_number ?: '—' }}</strong></div>
+        <div><span>OS Property No.</span><strong>{{ $record->equipment->property_number ?: '—' }}</strong></div>
         <div><span>PAR No. / ICS No.</span><strong>{{ $record->equipment->property_no }}</strong></div>
         <div><span>Date of Acquisition (yyyy/mm/dd)</span><strong>{{ optional($record->equipment->date_acquired)->format('Y/m/d') ?: '—' }}</strong></div>
         <div><span>Equipment Status</span><strong>{{ $record->equipment_status }}</strong></div>
@@ -69,6 +69,28 @@
             </table>
         </div>
     @endforeach
+
+    @if (collect($record->checklist)->contains(fn ($item, $key) => str_starts_with($key, 'custom_')))
+        <h3 class="pm-record-section">Additional Checklist Items</h3>
+        <div class="table">
+            <table>
+                <thead>
+                    <tr><th>Checklist Item</th><th>Performed?</th><th>Condition</th></tr>
+                </thead>
+                <tbody>
+                    @foreach ($record->checklist as $key => $item)
+                        @if (str_starts_with($key, 'custom_'))
+                            <tr>
+                                <td>{{ $item['label'] ?? '—' }}</td>
+                                <td>{{ ($item['performed'] ?? '') === 'yes' ? 'Yes' : 'No' }}</td>
+                                <td>{{ $item['condition'] ?? '—' }}</td>
+                            </tr>
+                        @endif
+                    @endforeach
+                </tbody>
+            </table>
+        </div>
+    @endif
 
     <div class="pm-summary pm-notes">
         <div><span>Diagnosis / Findings</span><strong>{{ $record->diagnosis ?: '—' }}</strong></div>

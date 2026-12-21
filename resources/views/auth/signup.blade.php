@@ -3,7 +3,7 @@
 @section('body-class', 'auth')
 @section('content')
 <div class="authbox">
-    <img src="{{ asset('images/dole-logo.png') }}" alt="Department of Labor and Employment" class="logo">
+    <img src="{{ asset('images/dole_bwc-logo.png') }}" alt="Department of Labor and Employment" class="logo">
     <h1>Create Account</h1>
     @if ($errors->any())
         <div class="error">{{ $errors->first() }}</div>

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Equipment;
 use App\Services\SystemActivityNotifier;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -53,7 +54,7 @@ class ImportController extends Controller
 
             $aliases = [
                 'property_no' => ['par no ics no', 'par no', 'ics no', 'par ics no'],
-                'property_number' => ['property no', 'property number', 'asset property no'],
+                'property_number' => ['property no', 'property number', 'asset property no', 'os property no', 'os property number'],
                 'equipment_name' => ['equipment', 'equipment name', 'item', 'item name', 'description', 'particulars', 'device'],
                 'category' => ['category', 'type', 'equipment category', 'classification'],
                 'brand' => ['brand', 'manufacturer', 'make'],
@@ -95,6 +96,19 @@ class ImportController extends Controller
                 }
             }
 
+            $propertyNoRowCounts = [];
+            foreach (array_slice($rows, 1) as $row) {
+                if (! isset($map['property_no'])) {
+                    continue;
+                }
+
+                $propertyNo = trim((string) ($row[$map['property_no']] ?? ''));
+                if ($propertyNo !== '') {
+                    $propertyNoRowCounts[$propertyNo] = ($propertyNoRowCounts[$propertyNo] ?? 0) + 1;
+                }
+            }
+
+            $existingEquipmentByPropertyNumber = [];
             $inserted = $updated = $skipped = 0;
             foreach (array_slice($rows, 1) as $row) {
                 $data = [];
@@ -116,9 +130,24 @@ class ImportController extends Controller
                 $data['date_acquired'] = $this->parseDate($data['date_acquired']);
                 $data['status'] = $data['status'] !== '' ? $data['status'] : 'Working';
 
-                $existing = $data['property_no'] === null
-                    ? null
-                    : Equipment::where('property_no', $data['property_no'])->first();
+                $existingRecords = new Collection;
+                if ($data['property_no'] !== null) {
+                    $propertyNo = $data['property_no'];
+                    if (! array_key_exists($propertyNo, $existingEquipmentByPropertyNumber)) {
+                        $existingEquipmentByPropertyNumber[$propertyNo] = Equipment::query()
+                            ->where('property_no', $propertyNo)
+                            ->get();
+                    }
+                    $existingRecords = $existingEquipmentByPropertyNumber[$propertyNo];
+                }
+
+                $preferEquipmentIdentity = $existingRecords->count() > 1
+                    || ($data['property_no'] !== null && ($propertyNoRowCounts[$data['property_no']] ?? 0) > 1);
+                $existing = $this->findExistingEquipmentForImport(
+                    $existingRecords,
+                    $data,
+                    $preferEquipmentIdentity
+                );
                 if ($existing) {
                     if (! $request->boolean('update_existing')) {
                         $skipped++;
@@ -154,6 +183,45 @@ class ImportController extends Controller
         return back()
             ->with('success', 'Import completed successfully.')
             ->with('stats', compact('inserted', 'updated', 'skipped'));
+    }
+
+    /**
+     * @param  Collection<int, Equipment>  $existingRecords
+     * @param  array<string, mixed>  $data
+     */
+    private function findExistingEquipmentForImport(
+        Collection $existingRecords,
+        array $data,
+        bool $preferEquipmentIdentity
+    ): ?Equipment {
+        if ($existingRecords->isEmpty()) {
+            return null;
+        }
+
+        if (! $preferEquipmentIdentity && $existingRecords->count() === 1) {
+            return $existingRecords->first();
+        }
+
+        $serialNumber = trim((string) ($data['serial_no'] ?? ''));
+        if ($serialNumber !== '') {
+            $serialMatches = $existingRecords
+                ->where('serial_no', $serialNumber)
+                ->values();
+
+            if ($serialMatches->count() === 1) {
+                return $serialMatches->first();
+            }
+        }
+
+        $matches = $existingRecords;
+        foreach (['equipment_name', 'brand', 'model'] as $field) {
+            $value = trim((string) ($data[$field] ?? ''));
+            if ($value !== '') {
+                $matches = $matches->where($field, $value)->values();
+            }
+        }
+
+        return $matches->count() === 1 ? $matches->first() : null;
     }
 
     private function normalizeHeader(string $value): string

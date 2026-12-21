@@ -21,7 +21,7 @@
     </form>
     <div class="import-help">
         <h3>Columns recognized automatically</h3>
-        <p>PAR No. / ICS No. (optional) · Property No. (optional) · Equipment · Category · Brand · Model · Serial No. · Ink Cartridge No. · Accountable Person · Division · Current User · Designated Area / Location · Status · Date Acquired · Remarks</p>
+        <p>PAR No. / ICS No. (optional) · OS Property No. (optional) · Equipment · Category · Brand · Model · Serial No. · Ink Cartridge No. · Accountable Person · Division · Current User · Designated Area / Location · Status · Date Acquired · Remarks</p>
     </div>
 </section>
 @endsection

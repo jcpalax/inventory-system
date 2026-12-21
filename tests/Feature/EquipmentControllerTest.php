@@ -8,11 +8,47 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Notifications\DatabaseNotification;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class EquipmentControllerTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_add_asset_modal_button_returns_json_success_after_saving(): void
+    {
+        $user = User::factory()->create();
+
+        $inventory = $this->actingAs($user)->get(route('equipment.index'));
+        $inventory->assertOk();
+        $inventory->assertSee('data-modal-url="'.route('equipment.create').'"', false);
+        $inventory->assertSeeText('＋ Add Asset');
+
+        $response = $this->actingAs($user)->postJson(route('equipment.store'), [
+            'property_no' => 'ICT-MODAL-001',
+            'property_number_mode' => 'same',
+            'shared_property_number' => 'PROP-MODAL-001',
+            'items' => [[
+                'equipment_name' => 'Desktop',
+                'property_number' => '',
+                'serial_no' => 'SER-MODAL-001',
+                'brand' => 'Dell',
+                'model' => 'OptiPlex',
+            ]],
+            'category' => 'Computer Equipment',
+            'status' => 'Working',
+        ]);
+
+        $response->assertOk()->assertJson([
+            'success' => true,
+            'message' => 'Equipment added successfully.',
+        ]);
+        $this->assertDatabaseHas('equipment', [
+            'property_no' => 'ICT-MODAL-001',
+            'property_number' => 'PROP-MODAL-001',
+            'equipment_name' => 'Desktop',
+        ]);
+    }
 
     public function test_clicking_accountable_person_shows_their_equipment_location_and_current_users(): void
     {
@@ -90,7 +126,7 @@ class EquipmentControllerTest extends TestCase
         $response = $this->get(route('personnel.equipment', ['personnel' => 'Alex Morgan']));
 
         $response->assertOk();
-        $response->assertSeeText('Property No.');
+        $response->assertSeeText('OS Property No.');
         $response->assertSeeText('PAR No. / ICS No.');
         $response->assertSeeText('PROP-001');
         $response->assertSeeText('ICT-001');
@@ -184,6 +220,140 @@ class EquipmentControllerTest extends TestCase
         $editForm->assertSee('<option value="Desktop Computer"></option>', false);
     }
 
+    public function test_equipment_form_offers_accessory_types_and_equipment_details(): void
+    {
+        $form = $this->actingAs(User::factory()->create())
+            ->get(route('equipment.create'));
+
+        $form->assertOk();
+        foreach (['UPS', 'Monitor', 'Keyboard', 'Mouse', 'Webcam', 'Headphones', 'Wi-Fi Dongle'] as $equipmentType) {
+            $form->assertSee('<option value="'.$equipmentType.'"></option>', false);
+        }
+        foreach ([
+            'items[0][property_number]',
+            'items[0][serial_no]',
+            'items[0][brand]',
+            'items[0][model]',
+        ] as $fieldName) {
+            $form->assertSee('name="'.$fieldName.'"', false);
+        }
+        $form->assertSee('name="shared_property_number"', false);
+        $form->assertSeeText('OS Property No. (optional)');
+        $form->assertSee('name="property_number_mode" value="same"', false);
+        $form->assertSee('name="property_number_mode" value="different"', false);
+        $form->assertSee('data-add-equipment-item', false);
+    }
+
+    public static function equipmentBatchPropertyNumberModes(): array
+    {
+        return [
+            'shared number' => [
+                'same',
+                'OS-SHARED-001',
+                [
+                    [
+                        'equipment_name' => 'Monitor',
+                        'property_number' => null,
+                        'brand' => 'Dell',
+                        'model' => 'P2422H',
+                        'serial_no' => 'MON-001',
+                    ],
+                    [
+                        'equipment_name' => 'Monitor',
+                        'property_number' => null,
+                        'brand' => 'Dell',
+                        'model' => 'P2422H',
+                        'serial_no' => 'MON-002',
+                    ],
+                ],
+                ['OS-SHARED-001', 'OS-SHARED-001'],
+            ],
+            'different numbers' => [
+                'different',
+                null,
+                [
+                    [
+                        'equipment_name' => 'Monitor',
+                        'property_number' => 'OS-MON-001',
+                        'brand' => 'Dell',
+                        'model' => 'P2422H',
+                        'serial_no' => 'MON-001',
+                    ],
+                    [
+                        'equipment_name' => 'Keyboard',
+                        'property_number' => 'OS-KEY-002',
+                        'brand' => 'Logitech',
+                        'model' => 'K120',
+                        'serial_no' => 'KEY-002',
+                    ],
+                ],
+                ['OS-MON-001', 'OS-KEY-002'],
+            ],
+        ];
+    }
+
+    #[DataProvider('equipmentBatchPropertyNumberModes')]
+    public function test_equipment_batch_creates_records_with_shared_or_distinct_os_property_numbers(
+        string $propertyNumberMode,
+        ?string $sharedPropertyNumber,
+        array $items,
+        array $expectedPropertyNumbers
+    ): void {
+        $user = User::factory()->create();
+
+        $response = $this->actingAs($user)
+            ->followingRedirects()
+            ->post(route('equipment.store'), [
+                'property_no' => 'PAR-BATCH-001',
+                'property_number_mode' => $propertyNumberMode,
+                'shared_property_number' => $sharedPropertyNumber,
+                'items' => $items,
+                'category' => 'Peripheral Devices',
+                'status' => 'Working',
+            ]);
+
+        $response->assertOk();
+        $response->assertSeeText('2 equipment items added successfully.');
+        $equipmentItems = Equipment::query()
+            ->where('property_no', 'PAR-BATCH-001')
+            ->orderBy('id')
+            ->get();
+        $this->assertSame(2, $equipmentItems->count());
+        $this->assertSame($expectedPropertyNumbers, $equipmentItems->pluck('property_number')->all());
+        $this->assertSame(
+            array_column($items, 'serial_no'),
+            $equipmentItems->pluck('serial_no')->all()
+        );
+        $this->assertDatabaseCount('notifications', 2);
+    }
+
+    public function test_equipment_batch_validates_every_item_before_creating_records(): void
+    {
+        $user = User::factory()->create();
+
+        $response = $this->actingAs($user)->post(route('equipment.store'), [
+            'property_no' => 'PAR-BATCH-INVALID',
+            'property_number_mode' => 'different',
+            'category' => 'Peripheral Devices',
+            'status' => 'Working',
+            'items' => [
+                [
+                    'equipment_name' => 'Monitor',
+                    'property_number' => 'OS-MON-001',
+                    'serial_no' => 'MON-001',
+                ],
+                [
+                    'property_number' => 'OS-KEY-002',
+                    'serial_no' => 'KEY-002',
+                ],
+            ],
+        ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHasErrors('items.1.equipment_name');
+        $this->assertDatabaseCount('equipment', 0);
+    }
+
     public function test_equipment_addition_sends_a_saved_notification_to_every_user(): void
     {
         $user = User::factory()->create();
@@ -203,7 +373,7 @@ class EquipmentControllerTest extends TestCase
         foreach ([$user, $otherUser] as $recipient) {
             $notification = $recipient->notifications()->firstOrFail();
             $this->assertSame('New equipment added', $notification->data['title']);
-            $this->assertStringContainsString('Network switch (PAR No. / ICS No.: ICT-ACTIVITY-1; Property No.: PROP-ACTIVITY-1)', $notification->data['message']);
+            $this->assertStringContainsString('Network switch (PAR No. / ICS No.: ICT-ACTIVITY-1; OS Property No.: PROP-ACTIVITY-1)', $notification->data['message']);
             $this->assertSame('/equipment', $notification->data['url']);
         }
     }
@@ -242,7 +412,6 @@ class EquipmentControllerTest extends TestCase
         $form->assertOk();
         foreach ([
             'property_no',
-            'property_number',
             'date_issued_to_bwc',
             'recommendation',
             'action_taken',
@@ -260,8 +429,9 @@ class EquipmentControllerTest extends TestCase
         ] as $field) {
             $form->assertSee('name="'.$field.'"', false);
         }
+        $form->assertSee('name="items[0][property_number]"', false);
         $form->assertSee('PAR No. / ICS No.', false);
-        $form->assertSee('Property No.', false);
+        $form->assertSee('OS Property No.', false);
 
         $response = $this->post(route('equipment.store'), [
             'property_no' => 'ICT-DETAILS',
@@ -403,6 +573,91 @@ class EquipmentControllerTest extends TestCase
             2,
             Equipment::query()->where('property_number', 'PROP-DUPLICATE')->count()
         );
+    }
+
+    public static function equipmentTypesWithoutPropertyNumberWarnings(): array
+    {
+        return [
+            'UPS' => ['UPS'],
+            'Monitor' => ['Monitor'],
+            'Keyboard' => ['Keyboard'],
+            'Mouse' => ['Mouse'],
+            'Webcam' => ['Webcam'],
+            'Headphones' => ['Headphones'],
+            'Wi-Fi Dongle' => ['Wi-Fi Dongle'],
+        ];
+    }
+
+    #[DataProvider('equipmentTypesWithoutPropertyNumberWarnings')]
+    public function test_equipment_types_allow_duplicate_property_numbers_without_a_warning(string $equipmentName): void
+    {
+        $user = User::factory()->create();
+        Equipment::create([
+            'property_no' => 'ICT-PROP-EXISTING',
+            'property_number' => 'PROP-123-456',
+            'equipment_name' => 'Existing Laptop',
+            'category' => 'Computer Equipment',
+            'status' => 'Working',
+        ]);
+
+        $response = $this->actingAs($user)
+            ->followingRedirects()
+            ->post(route('equipment.store'), [
+                'property_no' => 'ICT-PROP-NEW',
+                'property_number' => 'PROP-123-456',
+                'equipment_name' => $equipmentName,
+                'category' => 'Peripheral Devices',
+                'status' => 'Working',
+            ]);
+
+        $response->assertOk();
+        $response->assertDontSeeText('Possible duplicate Property Number');
+        $this->assertDatabaseHas('equipment', [
+            'property_no' => 'ICT-PROP-NEW',
+            'property_number' => 'PROP-123-456',
+            'equipment_name' => $equipmentName,
+        ]);
+        $this->assertSame(
+            2,
+            Equipment::query()->where('property_number', 'PROP-123-456')->count()
+        );
+    }
+
+    public function test_equipment_update_allows_duplicate_property_numbers_for_accessories_without_a_warning(): void
+    {
+        $user = User::factory()->create();
+        Equipment::create([
+            'property_no' => 'ICT-PROP-EXISTING',
+            'property_number' => 'PROP-123-456',
+            'equipment_name' => 'Existing Laptop',
+            'category' => 'Computer Equipment',
+            'status' => 'Working',
+        ]);
+        $monitor = Equipment::create([
+            'property_no' => 'ICT-MONITOR',
+            'property_number' => 'OTHER-987-654',
+            'equipment_name' => 'Monitor',
+            'category' => 'Peripheral Devices',
+            'status' => 'Working',
+        ]);
+
+        $response = $this->actingAs($user)
+            ->followingRedirects()
+            ->put(route('equipment.update', $monitor), [
+                'property_no' => 'ICT-MONITOR',
+                'property_number' => 'PROP-123-456',
+                'equipment_name' => 'Monitor',
+                'category' => 'Peripheral Devices',
+                'status' => 'Working',
+            ]);
+
+        $response->assertOk();
+        $response->assertDontSeeText('Possible duplicate Property Number');
+        $this->assertDatabaseHas('equipment', [
+            'property_no' => 'ICT-MONITOR',
+            'property_number' => 'PROP-123-456',
+            'equipment_name' => 'Monitor',
+        ]);
     }
 
     public function test_equipment_form_warns_after_saving_a_property_number_with_an_existing_prefix(): void
@@ -553,7 +808,7 @@ class EquipmentControllerTest extends TestCase
 
         $response->assertOk();
         $response->assertSeeText('Maintenance & Repairs');
-        $response->assertSeeText('Property No.');
+        $response->assertSeeText('OS Property No.');
         $response->assertSeeText('PROP-UNSERVICEABLE');
         $response->assertSeeText('ICT-UNSERVICEABLE');
         $response->assertDontSeeText('ICT-REPAIR');
@@ -680,7 +935,7 @@ class EquipmentControllerTest extends TestCase
         $this->assertStringContainsString('<alignment horizontal="justify"', $excelStyles);
         $this->assertStringContainsString('s="1"', $excelSheet);
         $this->assertStringContainsString('s="2"', $excelSheet);
-        $this->assertStringContainsString('Property No.', $excelSheet);
+        $this->assertStringContainsString('OS Property No.', $excelSheet);
         $this->assertStringContainsString('PROP-101', $excelSheet);
         $this->assertStringContainsString('max="15"', $excelSheet);
 
@@ -779,7 +1034,7 @@ class EquipmentControllerTest extends TestCase
         foreach ([
             'Note',
             'PAR No. / ICS No.',
-            'Property No.',
+            'OS Property No.',
             'Date Issued to BWC',
             'Recommendation',
             'Action',

@@ -12,6 +12,52 @@ class PreventiveMaintenanceControllerTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_new_checklist_modal_accepts_dynamic_items_and_returns_json(): void
+    {
+        $user = User::factory()->create();
+        $equipment = Equipment::create([
+            'property_no' => 'ICT-PM-MODAL',
+            'equipment_name' => 'Desktop Computer',
+            'category' => 'Computer Equipment',
+            'status' => 'Working',
+        ]);
+
+        $index = $this->actingAs($user)->get(route('preventive-maintenance.index', 'desktop'));
+        $index->assertOk();
+        $index->assertSee('data-modal-url="'.route('preventive-maintenance.create', 'desktop').'"', false);
+        $index->assertSeeText('＋ New Checklist');
+
+        $checklist = [];
+        foreach ([
+            'monitor', 'keyboard', 'mouse', 'casing_vents', 'power_cables', 'network_devices',
+            'avr_ups_battery', 'ports', 'boot_performance', 'cpu_memory', 'disk_health',
+            'os_updates', 'drivers', 'applications', 'antivirus', 'firewall', 'backup',
+        ] as $task) {
+            $checklist[$task] = ['performed' => 'yes', 'condition' => 'Good'];
+        }
+
+        $response = $this->actingAs($user)->postJson(route('preventive-maintenance.store', 'desktop'), [
+            'equipment_id' => $equipment->id,
+            'checklist' => $checklist,
+            'custom_checklist_items' => [[
+                'label' => 'Clean cooling fan',
+                'performed' => 'yes',
+                'condition' => 'No dust',
+            ]],
+            'equipment_status' => 'Working',
+            'date_conducted' => '2026-12-21',
+            'is_under_warranty' => '0',
+        ]);
+
+        $response->assertOk()->assertJson([
+            'success' => true,
+            'message' => 'Preventive maintenance checklist saved.',
+        ]);
+        $record = PreventiveMaintenanceRecord::query()->firstOrFail();
+        $this->assertSame('Clean cooling fan', $record->checklist['custom_1']['label']);
+        $this->assertSame('yes', $record->checklist['custom_1']['performed']);
+    }
+
     public function test_sidebar_links_to_each_equipment_checklist(): void
     {
         $user = User::factory()->create();
@@ -40,7 +86,7 @@ class PreventiveMaintenanceControllerTest extends TestCase
             $create->assertSeeText($firstChecklistItem);
             $create->assertSee('data-property-number="PROP-PM-NAV"', false);
             $create->assertSee('data-par-ics-number="ICT-PM-NAV"', false);
-            $create->assertSeeText('Property No.');
+            $create->assertSeeText('OS Property No.');
             $create->assertSeeText('PAR No. / ICS No.');
             $create->assertSee('js/preventive-maintenance-form.js', false);
         }
@@ -109,7 +155,7 @@ class PreventiveMaintenanceControllerTest extends TestCase
             $user->notifications()->firstOrFail()->data['title']
         );
         $this->assertStringContainsString(
-            'Property No.: PROP-PM-001; PAR No. / ICS No.: ICT-PM-001',
+            'OS Property No.: PROP-PM-001; PAR No. / ICS No.: ICT-PM-001',
             $user->notifications()->firstOrFail()->data['message']
         );
         $this->assertDatabaseHas('preventive_maintenance_records', [
@@ -120,7 +166,7 @@ class PreventiveMaintenanceControllerTest extends TestCase
 
         $show = $this->get(route('preventive-maintenance.show', ['desktop', $record]));
         $show->assertOk();
-        $show->assertSeeText('Property No.');
+        $show->assertSeeText('OS Property No.');
         $show->assertSeeText('PROP-PM-001');
         $show->assertSeeText('PAR No. / ICS No.');
         $show->assertSeeText('ICT-PM-001');
@@ -131,7 +177,7 @@ class PreventiveMaintenanceControllerTest extends TestCase
 
         $index = $this->get(route('preventive-maintenance.index', 'desktop'));
         $index->assertOk();
-        $index->assertSeeText('Property No.');
+        $index->assertSeeText('OS Property No.');
         $index->assertSeeText('PROP-PM-001');
         $index->assertSeeText('PAR No. / ICS No.');
         $index->assertSeeText('ICT-PM-001');

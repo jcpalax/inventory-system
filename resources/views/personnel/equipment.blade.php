@@ -24,7 +24,7 @@
         <table>
             <thead>
                 <tr>
-                    <th>Property No.</th>
+                    <th>OS Property No.</th>
                     <th>PAR No. / ICS No.</th>
                     <th>Equipment</th>
                     <th>Category</th>

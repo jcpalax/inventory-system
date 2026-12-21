@@ -7,6 +7,7 @@ use App\Models\EquipmentUpdateHistory;
 use App\Services\SystemActivityNotifier;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -17,6 +18,16 @@ use ZipArchive;
 
 class EquipmentController extends Controller
 {
+    private const EQUIPMENT_TYPES_WITHOUT_PROPERTY_NUMBER_WARNING = [
+        'UPS',
+        'Monitor',
+        'Keyboard',
+        'Mouse',
+        'Webcam',
+        'Headphones',
+        'Wi-Fi Dongle',
+    ];
+
     public function __construct(private SystemActivityNotifier $activityNotifier) {}
 
     public function dashboard(): View
@@ -152,7 +163,7 @@ class EquipmentController extends Controller
         $propertyNumber = $equipment->property_number ?: '—';
         $this->activityNotifier->notifyAll(
             'Equipment update undone',
-            "{$equipment->equipment_name} (PAR No. / ICS No.: {$equipment->property_no}; Property No.: {$propertyNumber}) was restored by {$request->user()->full_name}.",
+            "{$equipment->equipment_name} (PAR No. / ICS No.: {$equipment->property_no}; OS Property No.: {$propertyNumber}) was restored by {$request->user()->full_name}.",
             route('equipment.index', [], false),
         );
 
@@ -210,19 +221,32 @@ class EquipmentController extends Controller
     {
         return view('equipment.form', [
             'equipment' => new Equipment,
-            'equipmentTypes' => $this->equipmentNameOptions(),
+            'equipmentTypes' => $this->equipmentFormOptions(),
         ]);
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request): RedirectResponse|JsonResponse
     {
+        if ($request->has('items')) {
+            return $this->storeBatch($request);
+        }
+
         try {
             $equipment = Equipment::create($this->validated($request));
         } catch (UniqueConstraintViolationException) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => 'Unable to save equipment because the PAR No. / ICS No. conflicts with a database constraint.',
+                    'errors' => [
+                        'property_no' => ['Please verify the PAR No. / ICS No. and try again.'],
+                    ],
+                ], 422);
+            }
+
             return back()
                 ->withInput()
                 ->withErrors([
-                    'property_number' => 'Unable to save equipment because the Property Number conflicts with a database constraint. Please verify the number and try again.',
+                    'property_no' => 'Unable to save equipment because the PAR No. / ICS No. conflicts with a database constraint. Please verify the number and try again.',
                 ]);
         }
 
@@ -230,17 +254,125 @@ class EquipmentController extends Controller
 
         $this->activityNotifier->notifyAll(
             'New equipment added',
-            "{$equipment->equipment_name} (PAR No. / ICS No.: {$equipment->property_no}; Property No.: {$propertyNumber}) was added by {$request->user()->full_name}.",
+            "{$equipment->equipment_name} (PAR No. / ICS No.: {$equipment->property_no}; OS Property No.: {$propertyNumber}) was added by {$request->user()->full_name}.",
             route('equipment.index', [], false),
         );
 
-        $hasMatchingPropertyNumber = $this->hasMatchingPropertyNumber($equipment->property_number, $equipment->id);
+        $hasMatchingPropertyNumber = $this->hasMatchingPropertyNumber(
+            $equipment->property_number,
+            [$equipment->id],
+            $equipment->equipment_name
+        );
         $redirect = $hasMatchingPropertyNumber
             ? redirect()->route('equipment.edit', $equipment)
             : redirect()->route('equipment.index');
         $redirect->with('success', 'Equipment added successfully.');
         if ($hasMatchingPropertyNumber) {
             $redirect->with('warning', $this->propertyNumberWarning());
+        }
+
+        if ($request->expectsJson()) {
+            $request->session()->flash('success', 'Equipment added successfully.');
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Equipment added successfully.',
+                'redirect' => route('equipment.index'),
+            ]);
+        }
+
+        return $redirect;
+    }
+
+    private function storeBatch(Request $request): RedirectResponse|JsonResponse
+    {
+        $validated = $this->validatedBatch($request);
+
+        try {
+            $equipmentItems = DB::transaction(function () use ($validated): array {
+                $commonData = $validated;
+                unset(
+                    $commonData['items'],
+                    $commonData['property_number_mode'],
+                    $commonData['shared_property_number'],
+                );
+
+                $equipmentItems = [];
+                foreach ($validated['items'] as $item) {
+                    $propertyNumber = $validated['property_number_mode'] === 'same'
+                        ? ($validated['shared_property_number'] ?? null)
+                        : ($item['property_number'] ?? null);
+                    unset($item['property_number']);
+
+                    $equipmentItems[] = Equipment::create(array_merge(
+                        $commonData,
+                        $item,
+                        ['property_number' => $propertyNumber],
+                    ));
+                }
+
+                return $equipmentItems;
+            });
+        } catch (UniqueConstraintViolationException) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => 'Unable to save equipment because the PAR No. / ICS No. conflicts with a database constraint.',
+                    'errors' => [
+                        'property_no' => ['Please verify the PAR No. / ICS No. and try again.'],
+                    ],
+                ], 422);
+            }
+
+            return back()
+                ->withInput()
+                ->withErrors([
+                    'property_no' => 'Unable to save equipment because the PAR No. / ICS No. conflicts with a database constraint. Please verify the number and try again.',
+                ]);
+        }
+
+        foreach ($equipmentItems as $equipment) {
+            $propertyNumber = $equipment->property_number ?: '—';
+            $this->activityNotifier->notifyAll(
+                'New equipment added',
+                "{$equipment->equipment_name} (PAR No. / ICS No.: {$equipment->property_no}; OS Property No.: {$propertyNumber}) was added by {$request->user()->full_name}.",
+                route('equipment.index', [], false),
+            );
+        }
+
+        $hasMatchingPropertyNumber = false;
+        $equipmentIds = array_map(
+            fn (Equipment $equipment): int => (int) $equipment->getKey(),
+            $equipmentItems
+        );
+        foreach ($equipmentItems as $equipment) {
+            if ($this->hasMatchingPropertyNumber(
+                $equipment->property_number,
+                $equipmentIds,
+                $equipment->equipment_name
+            )) {
+                $hasMatchingPropertyNumber = true;
+                break;
+            }
+        }
+
+        $successMessage = count($equipmentItems) === 1
+            ? 'Equipment added successfully.'
+            : count($equipmentItems).' equipment items added successfully.';
+        $redirect = redirect()
+            ->route('equipment.index')
+            ->with('success', $successMessage);
+        if ($hasMatchingPropertyNumber) {
+            $redirect->with('warning', $this->propertyNumberWarning());
+        }
+
+        if ($request->expectsJson()) {
+            $request->session()->flash('success', $successMessage);
+
+            return response()->json([
+                'success' => true,
+                'message' => $successMessage,
+                'redirect' => route('equipment.index'),
+            ]);
         }
 
         return $redirect;
@@ -250,13 +382,13 @@ class EquipmentController extends Controller
     {
         return view('equipment.form', [
             'equipment' => $equipment,
-            'equipmentTypes' => $this->equipmentNameOptions(),
+            'equipmentTypes' => $this->equipmentFormOptions(),
         ]);
     }
 
     public function update(Request $request, Equipment $equipment): RedirectResponse
     {
-        $validated = $this->validated($request, $equipment->id);
+        $validated = $this->validated($request);
         try {
             $updateHistory = DB::transaction(function () use ($equipment, $validated): EquipmentUpdateHistory {
                 $lockedEquipment = Equipment::query()
@@ -271,7 +403,7 @@ class EquipmentController extends Controller
             return back()
                 ->withInput()
                 ->withErrors([
-                    'property_number' => 'Unable to save equipment because the Property Number conflicts with a database constraint. Please verify the number and try again.',
+                    'property_no' => 'Unable to save equipment because the PAR No. / ICS No. conflicts with a database constraint. Please verify the number and try again.',
                 ]);
         }
 
@@ -279,11 +411,15 @@ class EquipmentController extends Controller
         $propertyNumber = $equipment->property_number ?: '—';
         $this->activityNotifier->notifyAll(
             'Equipment updated',
-            "{$equipment->equipment_name} (PAR No. / ICS No.: {$equipment->property_no}; Property No.: {$propertyNumber}) was updated by {$request->user()->full_name}.",
+            "{$equipment->equipment_name} (PAR No. / ICS No.: {$equipment->property_no}; OS Property No.: {$propertyNumber}) was updated by {$request->user()->full_name}.",
             route('equipment.index', [], false),
         );
 
-        $hasMatchingPropertyNumber = $this->hasMatchingPropertyNumber($equipment->property_number, $equipment->id);
+        $hasMatchingPropertyNumber = $this->hasMatchingPropertyNumber(
+            $equipment->property_number,
+            [$equipment->id],
+            $equipment->equipment_name
+        );
         $redirect = $hasMatchingPropertyNumber
             ? redirect()->route('equipment.edit', $equipment)
             : redirect()->route('equipment.index');
@@ -306,7 +442,7 @@ class EquipmentController extends Controller
 
         $this->activityNotifier->notifyAll(
             'Equipment deleted',
-            "{$equipmentName} (PAR No. / ICS No.: {$parIcsNumber}; Property No.: {$propertyNumber}) was deleted by {$request->user()->full_name}.",
+            "{$equipmentName} (PAR No. / ICS No.: {$parIcsNumber}; OS Property No.: {$propertyNumber}) was deleted by {$request->user()->full_name}.",
             route('equipment.index', [], false),
         );
 
@@ -376,11 +512,23 @@ class EquipmentController extends Controller
             ->pluck('equipment_name');
     }
 
+    /**
+     * @return Collection<int, string>
+     */
+    private function equipmentFormOptions(): Collection
+    {
+        return $this->equipmentNameOptions()
+            ->merge(self::EQUIPMENT_TYPES_WITHOUT_PROPERTY_NUMBER_WARNING)
+            ->unique()
+            ->sort()
+            ->values();
+    }
+
     private function inventoryHeaders(): array
     {
         return [
             'PAR No. / ICS No.',
-            'Property No.',
+            'OS Property No.',
             'Equipment',
             'Category',
             'Brand',
@@ -659,16 +807,27 @@ class EquipmentController extends Controller
         return '['.implode(' ', $array).'] TJ';
     }
 
-    private function validated(Request $request, ?int $ignoreId = null): array
+    private function validated(Request $request): array
     {
-        $validated = $request->validate([
-            'property_no' => ['nullable', 'string', 'max:80', 'unique:equipment,property_no'.($ignoreId ? ','.$ignoreId : '')],
+        $validated = $request->validate(array_merge($this->commonEquipmentRules(), [
             'property_number' => ['nullable', 'string', 'max:80'],
             'equipment_name' => ['required', 'string', 'max:150'],
-            'category' => ['required', 'string', 'max:100'],
             'brand' => ['nullable', 'string', 'max:100'],
             'model' => ['nullable', 'string', 'max:100'],
             'serial_no' => ['nullable', 'string', 'max:120'],
+        ]));
+
+        return $this->trimValidatedStrings($validated);
+    }
+
+    /**
+     * @return array<string, array<int, string>>
+     */
+    private function commonEquipmentRules(): array
+    {
+        return [
+            'property_no' => ['nullable', 'string', 'max:80'],
+            'category' => ['required', 'string', 'max:100'],
             'ink_cartridge_no' => ['nullable', 'string', 'max:120'],
             'assigned_to' => ['nullable', 'string', 'max:150'],
             'division' => ['nullable', 'string', 'max:150'],
@@ -691,19 +850,57 @@ class EquipmentController extends Controller
             'ms_office_licensed' => ['nullable', 'boolean'],
             'software_inventory_pm_done' => ['nullable', 'boolean'],
             'software_inventory_pm_date' => ['nullable', 'date'],
-        ]);
+        ];
+    }
 
+    /**
+     * @return array<string, mixed>
+     */
+    private function validatedBatch(Request $request): array
+    {
+        $validated = $request->validate(array_merge($this->commonEquipmentRules(), [
+            'property_number_mode' => ['required', 'in:same,different'],
+            'shared_property_number' => ['nullable', 'string', 'max:80'],
+            'items' => ['required', 'array', 'min:1'],
+            'items.*' => ['required', 'array:equipment_name,property_number,brand,model,serial_no'],
+            'items.*.equipment_name' => ['required', 'string', 'max:150'],
+            'items.*.property_number' => ['nullable', 'string', 'max:80'],
+            'items.*.brand' => ['nullable', 'string', 'max:100'],
+            'items.*.model' => ['nullable', 'string', 'max:100'],
+            'items.*.serial_no' => ['nullable', 'string', 'max:120'],
+        ]));
+
+        return $this->trimValidatedStrings($validated);
+    }
+
+    /**
+     * @param  array<string, mixed>  $validated
+     * @return array<string, mixed>
+     */
+    private function trimValidatedStrings(array $validated): array
+    {
         foreach ($validated as $key => $value) {
             if (is_string($value)) {
                 $validated[$key] = trim($value);
+            } elseif (is_array($value)) {
+                $validated[$key] = $this->trimValidatedStrings($value);
             }
         }
 
         return $validated;
     }
 
-    private function hasMatchingPropertyNumber(?string $propertyNumber, int $ignoreId): bool
+    /**
+     * @param  array<int, int>  $ignoreIds
+     */
+    private function hasMatchingPropertyNumber(?string $propertyNumber, array $ignoreIds, string $equipmentName): bool
     {
+        foreach (self::EQUIPMENT_TYPES_WITHOUT_PROPERTY_NUMBER_WARNING as $equipmentType) {
+            if (strcasecmp(trim($equipmentName), $equipmentType) === 0) {
+                return false;
+            }
+        }
+
         $prefix = $this->propertyNumberPrefix($propertyNumber);
         if ($prefix === null) {
             return false;
@@ -711,7 +908,7 @@ class EquipmentController extends Controller
 
         return Equipment::query()
             ->whereNotNull('property_number')
-            ->where('id', '!=', $ignoreId)
+            ->whereNotIn('id', $ignoreIds)
             ->pluck('property_number')
             ->contains(fn (string $existingPropertyNumber): bool => $this->propertyNumberPrefix($existingPropertyNumber) === $prefix);
     }

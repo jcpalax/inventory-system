@@ -11,14 +11,14 @@
             <h2>Maintenance Checklists</h2>
             <p>Saved preventive maintenance records for {{ strtolower($definition['label']) }} equipment.</p>
         </div>
-        <a class="btn primary" href="{{ route('preventive-maintenance.create', $type) }}">＋ New Checklist</a>
+        <button type="button" class="btn primary" data-modal-url="{{ route('preventive-maintenance.create', $type) }}" data-modal-title="New {{ $definition['label'] }} Checklist">＋ New Checklist</button>
     </div>
     <div class="table">
         <table>
             <thead>
                 <tr>
                     <th>Date Conducted</th>
-                    <th>Property No.</th>
+                    <th>OS Property No.</th>
                     <th>PAR No. / ICS No.</th>
                     <th>Equipment</th>
                     <th>Division</th>

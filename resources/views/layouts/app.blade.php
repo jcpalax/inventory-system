@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="{{ asset('css/inventory.css') }}">
 </head>
 <body class="@yield('body-class') @auth has-sidebar @endauth">
-@if (request()->routeIs('dashboard', 'equipment.*', 'notifications.*') && (session()->has('success') || session()->has('warning') || $errors->any()))
+@if (request()->routeIs('dashboard', 'equipment.*', 'notifications.*', 'preventive-maintenance.*') && (session()->has('success') || session()->has('warning') || $errors->any()))
     <div class="toast-container" role="region" aria-label="Notifications">
         @if (session()->has('success'))
             <div class="toast toast-success" role="status" data-toast data-toast-autohide="true">
@@ -47,7 +47,7 @@
         <h2>BWC ICT Inventory</h2>
         <a class="{{ request()->routeIs('dashboard') ? 'active' : '' }}" href="{{ route('dashboard') }}">Dashboard</a>
         <a class="{{ request()->routeIs('equipment.index') ? 'active' : '' }}" href="{{ route('equipment.index') }}">Assets Directory</a>
-        <a class="{{ request()->routeIs('equipment.create','equipment.edit') ? 'active' : '' }}" href="{{ route('equipment.create') }}">＋ Add Asset</a>
+        <button type="button" class="sidebar-modal-button" data-modal-url="{{ route('equipment.create') }}" data-modal-title="Add Asset">＋ Add Asset</button>
         <a class="{{ request()->routeIs('maintenance') ? 'active' : '' }}" href="{{ route('maintenance') }}">🔧 Maintenance &amp; Repairs</a>
         <details class="sidebar-dropdown"{{ request()->routeIs('preventive-maintenance.*') ? ' open' : '' }}>
             <summary>Preventive Maintenance</summary>
@@ -65,7 +65,6 @@
                 </span>
             @endif
         </a>
-        <a class="{{ request()->routeIs('import') ? 'active' : '' }}" href="{{ route('import') }}">⇧ Data Upload</a>
         <a class="{{ request()->routeIs('profile','profile.edit') ? 'active' : '' }}" href="{{ route('profile') }}">◎ My Profile</a>
         <form method="POST" action="{{ route('logout') }}" class="logout">
             @csrf
@@ -76,6 +75,17 @@
 <main>
     @yield('content')
 </main>
+@auth
+    <dialog class="form-modal" data-form-modal aria-labelledby="form-modal-title">
+        <div class="form-modal-header">
+            <h2 id="form-modal-title" data-form-modal-title>Form</h2>
+            <button type="button" class="form-modal-close" data-form-modal-close aria-label="Close">&times;</button>
+        </div>
+        <div class="form-modal-content" data-form-modal-content>
+            <p>Loading...</p>
+        </div>
+    </dialog>
+@endauth
 @auth
     <dialog
         class="confirm-dialog"
@@ -97,5 +107,8 @@
 <script src="{{ asset('js/toasts.js') }}" defer></script>
 <script src="{{ asset('js/sidebar.js') }}" defer></script>
 <script src="{{ asset('js/confirmations.js') }}" defer></script>
+<script src="{{ asset('js/modal-forms.js') }}" defer></script>
+<script src="{{ asset('js/equipment-form.js') }}" defer></script>
+<script src="{{ asset('js/preventive-maintenance-form.js') }}" defer></script>
 </body>
 </html>
